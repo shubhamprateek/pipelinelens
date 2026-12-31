@@ -50,3 +50,30 @@ test("invalid runner count and malformed JSON do not make calls",async()=>{
   assert.equal(ui.calls.length,0);
   assert.equal(ui.get("results").hidden,true);
 });
+
+test("capacity comparison shows signed difference, utilization and candidate schedule",async()=>{
+  const ui=setup({ok:true,json:async()=>({
+    runnerLimit:2,criticalPathMs:1000,makespanMs:3000,lowerBoundMs:2000,totalWorkMs:4000,
+    criticalPath:["a"],slots:[{id:"a",runner:1,startMs:0,endMs:1000}],
+    comparison:{runnerLimit:4,makespanMs:2000,lowerBoundMs:1000,finishDeltaMs:-1000,
+      baselineUtilization:2/3,utilization:0.5,slots:[{id:"a",runner:1,startMs:0,endMs:1000}]}
+  })});
+  ui.get("comparisonRunners").value="4";
+  await ui.get("analyze").handlers.click();
+  assert.equal(JSON.parse(ui.calls[0].opts.body).comparisonRunnerLimit,4);
+  assert.equal(ui.get("comparison").hidden,false);
+  assert.equal(ui.get("comparisonSummary").textContent,"1 s faster with the candidate runner count.");
+  assert.equal(ui.get("comparisonRows").children[2].children[1].textContent,"66.7%");
+  assert.equal(ui.get("comparisonRows").children[2].children[2].textContent,"50.0%");
+  assert.equal(ui.get("candidateSlots").children.length,1);
+  ui.get("demo").handlers.click();
+  assert.equal(ui.get("comparisonRunners").value,"");
+  assert.equal(ui.get("results").hidden,true);
+});
+test("invalid candidate count is rejected before fetch",async()=>{
+  const ui=setup(null);
+  ui.get("comparisonRunners").value="101";
+  await ui.get("analyze").handlers.click();
+  assert.equal(ui.calls.length,0);
+  assert.match(ui.get("status").textContent,/candidate runner count/);
+});

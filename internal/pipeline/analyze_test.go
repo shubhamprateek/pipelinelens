@@ -86,6 +86,27 @@ func TestRandomGraphs(t *testing.T) {
 				t.Fatalf("wrong special-case finish %+v", got)
 			}
 			verifySchedule(t, jobs, got)
+			// A comparison must match an independent simulation of the same DAG.
+			candidateLimit := rng.Intn(MaxRunners) + 1
+			candidate, err := Analyze(Request{Jobs: jobs, RunnerLimit: candidateLimit})
+			if err != nil {
+				t.Fatal(err)
+			}
+			compared, err := Analyze(Request{Jobs: jobs, RunnerLimit: r, ComparisonRunnerLimit: &candidateLimit})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := compared.Comparison
+			if c == nil || c.MakespanMS != candidate.MakespanMS || c.LowerBoundMS != candidate.LowerBoundMS ||
+				c.FinishDeltaMS != candidate.MakespanMS-got.MakespanMS || !reflect.DeepEqual(c.Slots, candidate.Slots) ||
+				c.Utilization <= 0 || c.Utilization > 1 || c.BaselineUtilization <= 0 || c.BaselineUtilization > 1 {
+				t.Fatalf("comparison mismatch: %+v", c)
+			}
+			verifySchedule(t, jobs, candidate)
+			compared.Comparison = nil
+			if !reflect.DeepEqual(compared, got) {
+				t.Fatal("comparison changed baseline")
+			}
 			shuffled := append([]Job(nil), jobs...)
 			rng.Shuffle(n, func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
 			other, err := Analyze(Request{Jobs: shuffled, RunnerLimit: r})
@@ -146,5 +167,53 @@ func TestMaximumWork(t *testing.T) {
 	got, err := Analyze(Request{Jobs: jobs, RunnerLimit: 1})
 	if err != nil || got.TotalWorkMS != int64(MaxJobs)*MaxDurationMS || got.MakespanMS != got.TotalWorkMS {
 		t.Fatalf("bad large workload: %v", err)
+	}
+}
+
+func TestCapacityComparison(t *testing.T) {
+	jobs := []Job{
+		{ID: "start", DurationMS: 2},
+		{ID: "slow", DurationMS: 8, DependsOn: []string{"start"}},
+		{ID: "fast", DurationMS: 4, DependsOn: []string{"start"}},
+		{ID: "finish", DurationMS: 3, DependsOn: []string{"slow", "fast"}},
+	}
+	for _, tc := range []struct {
+		baseline, candidate int
+		delta               int64
+	}{
+		{1, 2, -4}, {2, 1, 4}, {2, 2, 0}, {2, 100, 0},
+	} {
+		t.Run(fmt.Sprintf("%d-to-%d", tc.baseline, tc.candidate), func(t *testing.T) {
+			got, err := Analyze(Request{Jobs: jobs, RunnerLimit: tc.baseline, ComparisonRunnerLimit: &tc.candidate})
+			if err != nil {
+				t.Fatal(err)
+			}
+			base, err := Analyze(Request{Jobs: jobs, RunnerLimit: tc.baseline})
+			if err != nil {
+				t.Fatal(err)
+			}
+			candidate, err := Analyze(Request{Jobs: jobs, RunnerLimit: tc.candidate})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := got.Comparison
+			if c == nil || c.RunnerLimit != tc.candidate || c.FinishDeltaMS != tc.delta ||
+				c.MakespanMS != candidate.MakespanMS || c.LowerBoundMS != candidate.LowerBoundMS ||
+				!reflect.DeepEqual(c.Slots, candidate.Slots) ||
+				c.BaselineUtilization != float64(17)/float64(base.MakespanMS*int64(tc.baseline)) ||
+				c.Utilization != float64(17)/float64(candidate.MakespanMS*int64(tc.candidate)) {
+				t.Fatalf("incorrect comparison: %+v", c)
+			}
+			got.Comparison = nil
+			if !reflect.DeepEqual(got, base) {
+				t.Fatal("comparison changed original baseline")
+			}
+			verifySchedule(t, jobs, candidate)
+		})
+	}
+	for _, n := range []int{-1, 0, MaxRunners + 1} {
+		if _, err := Analyze(Request{Jobs: jobs, RunnerLimit: 2, ComparisonRunnerLimit: &n}); err == nil {
+			t.Fatalf("accepted invalid candidate %d", n)
+		}
 	}
 }
