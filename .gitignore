@@ -1,0 +1,5 @@
+.env
+.env.*
+/pipelinelens
+/coverage.out
+*.log

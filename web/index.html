@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PipelineLens — CI capacity workbench</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<main>
+<header><p class="eyebrow">PIPELINELENS / CAPACITY WORKBENCH</p><h1>Find the bottleneck.<br>Simulate the fix.</h1><p>Explore a dependency graph before changing your CI runner capacity. No credentials, live CI access or external requests.</p></header>
+<section class="card" aria-labelledby="input-title">
+<h2 id="input-title">01 · Configure your workflow</h2>
+<label for="jobs">Jobs JSON <span>(milliseconds)</span></label>
+<textarea id="jobs" rows="14" spellcheck="false" aria-describedby="help"></textarea>
+<p id="help">Each job has an ID, durationMs and dependsOn array. Up to 500 jobs.</p>
+<div class="controls">
+<label for="runners">Runner count <input id="runners" type="number" min="1" max="100" value="2"></label>
+<button id="analyze">Analyze pipeline</button>
+<button id="demo" class="secondary">Load example</button>
+</div>
+<p id="status" role="status" aria-live="polite"></p>
+</section>
+<section id="results" class="card" aria-labelledby="report-title" hidden>
+<h2 id="report-title">02 · Simulation</h2>
+<div class="metrics" id="metrics"></div>
+<h3>Critical path · unlimited runners</h3><p id="path" class="path"></p>
+<p class="note">This is a deterministic list-scheduling estimate on identical runners, not measured CI speed or an optimality guarantee.</p>
+<h3>Runner schedule</h3>
+<div id="timeline" class="timeline"></div>
+<div class="table-scroll"><table><thead><tr><th>Job</th><th>Runner</th><th>Start</th><th>Finish</th></tr></thead><tbody id="slots"></tbody></table></div>
+</section>
+<footer>Local, stateless simulation · jobs run without sharing real CI data.</footer>
+</main>
+</body>
+</html>
