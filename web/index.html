@@ -16,7 +16,8 @@
 <textarea id="jobs" rows="14" spellcheck="false" aria-describedby="help"></textarea>
 <p id="help">Each job has an ID, durationMs and dependsOn array. Up to 500 jobs.</p>
 <div class="controls">
-<label for="runners">Runner count <input id="runners" type="number" min="1" max="100" value="2"></label>
+<label for="runners">Baseline runners <input id="runners" type="number" min="1" max="100" value="2"></label>
+<label for="comparisonRunners">Candidate runners <span>(optional)</span> <input id="comparisonRunners" type="number" min="1" max="100" placeholder="4"></label>
 <button id="analyze">Analyze pipeline</button>
 <button id="demo" class="secondary">Load example</button>
 </div>
@@ -27,7 +28,17 @@
 <div class="metrics" id="metrics"></div>
 <h3>Critical path · unlimited runners</h3><p id="path" class="path"></p>
 <p class="note">This is a deterministic list-scheduling estimate on identical runners, not measured CI speed or an optimality guarantee.</p>
-<h3>Runner schedule</h3>
+<section id="comparison" aria-labelledby="comparison-title" hidden>
+<h3 id="comparison-title">Runner capacity trade-off</h3>
+<p id="comparisonSummary" class="path"></p>
+<div class="table-scroll"><table><thead><tr><th>Metric</th><th id="baselineLabel">Baseline</th><th id="candidateLabel">Candidate</th></tr></thead><tbody id="comparisonRows"></tbody></table></div>
+<p class="note">Capacity used is total job work divided by configured runners × simulated finish, including idle runners. Both scenarios use the same graph. More runners may not improve this heuristic schedule; these are estimates, not cost forecasts.</p>
+<details><summary>Candidate runner schedule</summary>
+<div id="candidateTimeline" class="timeline"></div>
+<div class="table-scroll"><table><thead><tr><th>Job</th><th>Runner</th><th>Start</th><th>Finish</th></tr></thead><tbody id="candidateSlots"></tbody></table></div>
+</details>
+</section>
+<h3>Baseline runner schedule</h3>
 <div id="timeline" class="timeline"></div>
 <div class="table-scroll"><table><thead><tr><th>Job</th><th>Runner</th><th>Start</th><th>Finish</th></tr></thead><tbody id="slots"></tbody></table></div>
 </section>

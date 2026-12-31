@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -57,4 +58,41 @@ func TestAdmission(t *testing.T) {
 	}
 	close(release)
 	<-done
+}
+
+func TestComparisonHTTPContract(t *testing.T) {
+	handler := newHandler()
+	for _, tc := range []struct {
+		suffix        string
+		code          int
+		hasComparison bool
+	}{
+		{"", 200, false},
+		{`,"comparisonRunnerLimit":null`, 200, false},
+		{`,"comparisonRunnerLimit":2`, 200, true},
+		{`,"comparisonRunnerLimit":0`, 400, false},
+		{`,"comparisonRunnerLimit":101`, 400, false},
+		{`,"comparisonRunnerLimit":2.5`, 400, false},
+	} {
+		body := `{"runnerLimit":1,"jobs":[{"id":"a","durationMs":10},{"id":"b","durationMs":5}]` + tc.suffix + "}"
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("POST", "/api/analyze", strings.NewReader(body)))
+		if w.Code != tc.code {
+			t.Fatalf("suffix %s: status %d, body %s", tc.suffix, w.Code, w.Body.String())
+		}
+		if w.Code != 200 {
+			continue
+		}
+		var result map[string]json.RawMessage
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		_, exists := result["comparison"]
+		if exists != tc.hasComparison || string(result["makespanMs"]) != "15" {
+			t.Fatalf("unexpected response %s", w.Body.String())
+		}
+		if exists && !strings.Contains(string(result["comparison"]), `"finishDeltaMs":-5`) {
+			t.Fatalf("wrong comparison %s", result["comparison"])
+		}
+	}
 }

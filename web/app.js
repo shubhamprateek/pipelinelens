@@ -25,15 +25,39 @@ function render(result) {
     $("metrics").append(card);
   }
   $("path").textContent=result.criticalPath.join(" → ");
-  $("slots").replaceChildren();
-  $("timeline").replaceChildren();
+  renderSchedule(result,"slots","timeline");
+  const comparison=result.comparison;
+  $("comparison").hidden=!comparison;
+  $("comparisonRows").replaceChildren();
+  $("candidateSlots").replaceChildren();
+  $("candidateTimeline").replaceChildren();
+  if(comparison){
+    $("baselineLabel").textContent="Baseline ("+result.runnerLimit+")";
+    $("candidateLabel").textContent="Candidate ("+comparison.runnerLimit+")";
+    const pct=n=>(n*100).toFixed(1)+"%";
+    for(const [label,baseline,candidate] of [
+      ["Simulated finish",format(result.makespanMs),format(comparison.makespanMs)],
+      ["Theoretical lower bound",format(result.lowerBoundMs),format(comparison.lowerBoundMs)],
+      ["Configured capacity used",pct(comparison.baselineUtilization),pct(comparison.utilization)]
+    ]){
+      const row=node("tr");row.append(node("th",label),node("td",baseline),node("td",candidate));$("comparisonRows").append(row);
+    }
+    const delta=comparison.finishDeltaMs;
+    $("comparisonSummary").textContent=delta===0?"Same simulated finish.":format(Math.abs(delta))+(delta<0?" faster":" slower")+" with the candidate runner count.";
+    renderSchedule(comparison,"candidateSlots","candidateTimeline");
+  }
+  $("results").hidden=false;
+}
+function renderSchedule(result,slotsID,timelineID) {
+  $(slotsID).replaceChildren();
+  $(timelineID).replaceChildren();
   const lanes=new Map();
   for(const slot of result.slots){
     if(!lanes.has(slot.runner))lanes.set(slot.runner,[]);
     lanes.get(slot.runner).push(slot);
     const row=node("tr");
     for(const v of [slot.id,String(slot.runner),format(slot.startMs),format(slot.endMs)])row.append(node("td",v));
-    $("slots").append(row);
+    $(slotsID).append(row);
   }
   for(const [runner,slots] of [...lanes].sort((a,b)=>a[0]-b[0])){
     const lane=node("div",undefined,"lane"), track=node("div",undefined,"track");
@@ -48,13 +72,13 @@ function render(result) {
       track.append(bar);cursor=slot.endMs;
     }
     if(cursor<result.makespanMs){const gap=node("div");gap.style.flexGrow=result.makespanMs-cursor;gap.style.flexBasis="0";track.append(gap);}
-    lane.append(node("span","Runner "+runner),track);$("timeline").append(lane);
+    lane.append(node("span","Runner "+runner),track);$(timelineID).append(lane);
   }
-  $("results").hidden=false;
 }
 function loadSample(){
   $("jobs").value=JSON.stringify(sample,null,2);
   $("runners").value="2";
+  $("comparisonRunners").value="";
   $("results").hidden=true;
   $("status").textContent="";
 }
@@ -67,7 +91,14 @@ async function analyze(){
     const jobs=JSON.parse($("jobs").value);
     const runnerLimit=Number($("runners").value);
     if(!Number.isInteger(runnerLimit)||runnerLimit<1||runnerLimit>100)throw new Error("Enter a runner count from 1 to 100.");
-    const response=await fetch("api/analyze",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({jobs,runnerLimit}),signal:AbortSignal.timeout(10000)});
+    const request={jobs,runnerLimit};
+    const candidate=$("comparisonRunners").value.trim();
+    if(candidate!==""){
+      const count=Number(candidate);
+      if(!Number.isInteger(count)||count<1||count>100)throw new Error("Enter a candidate runner count from 1 to 100.");
+      request.comparisonRunnerLimit=count;
+    }
+    const response=await fetch("api/analyze",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(request),signal:AbortSignal.timeout(10000)});
     const body=await response.json();
     if(!response.ok)throw new Error(body.error||"Analysis failed");
     render(body);

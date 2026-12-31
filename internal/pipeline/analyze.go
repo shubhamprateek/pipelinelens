@@ -23,8 +23,9 @@ type Job struct {
 	DurationMS int64    `json:"durationMs"`
 }
 type Request struct {
-	Jobs        []Job `json:"jobs"`
-	RunnerLimit int   `json:"runnerLimit"`
+	Jobs                  []Job `json:"jobs"`
+	RunnerLimit           int   `json:"runnerLimit"`
+	ComparisonRunnerLimit *int  `json:"comparisonRunnerLimit,omitempty"`
 }
 type Slot struct {
 	ID      string `json:"id"`
@@ -33,13 +34,26 @@ type Slot struct {
 	EndMS   int64  `json:"endMs"`
 }
 type Result struct {
-	CriticalPath   []string `json:"criticalPath"`
-	CriticalPathMS int64    `json:"criticalPathMs"`
-	TotalWorkMS    int64    `json:"totalWorkMs"`
-	LowerBoundMS   int64    `json:"lowerBoundMs"`
-	MakespanMS     int64    `json:"makespanMs"`
-	RunnerLimit    int      `json:"runnerLimit"`
-	Slots          []Slot   `json:"slots"`
+	CriticalPath   []string            `json:"criticalPath"`
+	CriticalPathMS int64               `json:"criticalPathMs"`
+	TotalWorkMS    int64               `json:"totalWorkMs"`
+	LowerBoundMS   int64               `json:"lowerBoundMs"`
+	MakespanMS     int64               `json:"makespanMs"`
+	RunnerLimit    int                 `json:"runnerLimit"`
+	Slots          []Slot              `json:"slots"`
+	Comparison     *CapacityComparison `json:"comparison,omitempty"`
+}
+
+// CapacityComparison evaluates a second runner limit on exactly the same graph.
+// FinishDeltaMS is candidate minus baseline; negative means faster.
+type CapacityComparison struct {
+	RunnerLimit         int     `json:"runnerLimit"`
+	LowerBoundMS        int64   `json:"lowerBoundMs"`
+	MakespanMS          int64   `json:"makespanMs"`
+	FinishDeltaMS       int64   `json:"finishDeltaMs"`
+	BaselineUtilization float64 `json:"baselineUtilization"`
+	Utilization         float64 `json:"utilization"`
+	Slots               []Slot  `json:"slots"`
 }
 type graph struct {
 	jobs     map[string]Job
@@ -52,6 +66,9 @@ type graph struct {
 // path, then uses a deterministic longest-remaining-path scheduling heuristic.
 // The finite-runner schedule is feasible, not necessarily globally optimal.
 func Analyze(req Request) (Result, error) {
+	if req.ComparisonRunnerLimit != nil && (*req.ComparisonRunnerLimit < 1 || *req.ComparisonRunnerLimit > MaxRunners) {
+		return Result{}, fmt.Errorf("comparisonRunnerLimit must be 1–%d", MaxRunners)
+	}
 	g, err := buildGraph(req)
 	if err != nil {
 		return Result{}, err
@@ -81,12 +98,34 @@ func Analyze(req Request) (Result, error) {
 	for id := start; id != ""; id = pathNext[id] {
 		path = append(path, id)
 	}
-	lower := (work + int64(req.RunnerLimit) - 1) / int64(req.RunnerLimit)
-	if critical > lower {
-		lower = critical
-	}
 	slots, makespan := schedule(g, remaining, req.RunnerLimit)
-	return Result{CriticalPath: path, CriticalPathMS: critical, TotalWorkMS: work, LowerBoundMS: lower, MakespanMS: makespan, RunnerLimit: req.RunnerLimit, Slots: slots}, nil
+	result := Result{
+		CriticalPath: path, CriticalPathMS: critical, TotalWorkMS: work,
+		LowerBoundMS: lowerBound(work, critical, req.RunnerLimit), MakespanMS: makespan,
+		RunnerLimit: req.RunnerLimit, Slots: slots,
+	}
+	if req.ComparisonRunnerLimit != nil {
+		count := *req.ComparisonRunnerLimit
+		candidateSlots, candidateFinish := schedule(g, remaining, count)
+		result.Comparison = &CapacityComparison{
+			RunnerLimit: count, LowerBoundMS: lowerBound(work, critical, count),
+			MakespanMS: candidateFinish, FinishDeltaMS: candidateFinish - makespan,
+			BaselineUtilization: utilization(work, makespan, req.RunnerLimit),
+			Utilization:         utilization(work, candidateFinish, count),
+			Slots:               candidateSlots,
+		}
+	}
+	return result, nil
+}
+
+func lowerBound(work, critical int64, runners int) int64 {
+	return max(critical, (work+int64(runners)-1)/int64(runners))
+}
+
+// Utilization counts all configured runner capacity, including unused runners.
+// Bounds on input keep the integer product below int64 limits.
+func utilization(work, makespan int64, runners int) float64 {
+	return float64(work) / float64(makespan*int64(runners))
 }
 
 func buildGraph(req Request) (graph, error) {
