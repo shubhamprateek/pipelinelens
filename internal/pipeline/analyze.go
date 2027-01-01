@@ -26,6 +26,7 @@ type Request struct {
 	Jobs                  []Job `json:"jobs"`
 	RunnerLimit           int   `json:"runnerLimit"`
 	ComparisonRunnerLimit *int  `json:"comparisonRunnerLimit,omitempty"`
+	SweepMaxRunners       *int  `json:"sweepMaxRunners,omitempty"`
 }
 type Slot struct {
 	ID      string `json:"id"`
@@ -42,6 +43,7 @@ type Result struct {
 	RunnerLimit    int                 `json:"runnerLimit"`
 	Slots          []Slot              `json:"slots"`
 	Comparison     *CapacityComparison `json:"comparison,omitempty"`
+	CapacitySweep  *CapacitySweep      `json:"capacitySweep,omitempty"`
 }
 
 // CapacityComparison evaluates a second runner limit on exactly the same graph.
@@ -68,6 +70,9 @@ type graph struct {
 func Analyze(req Request) (Result, error) {
 	if req.ComparisonRunnerLimit != nil && (*req.ComparisonRunnerLimit < 1 || *req.ComparisonRunnerLimit > MaxRunners) {
 		return Result{}, fmt.Errorf("comparisonRunnerLimit must be 1–%d", MaxRunners)
+	}
+	if req.SweepMaxRunners != nil && (*req.SweepMaxRunners < 1 || *req.SweepMaxRunners > MaxSweepRunners) {
+		return Result{}, fmt.Errorf("sweepMaxRunners must be 1–%d", MaxSweepRunners)
 	}
 	g, err := buildGraph(req)
 	if err != nil {
@@ -114,6 +119,9 @@ func Analyze(req Request) (Result, error) {
 			Utilization:         utilization(work, candidateFinish, count),
 			Slots:               candidateSlots,
 		}
+	}
+	if req.SweepMaxRunners != nil {
+		result.CapacitySweep = sweepCapacity(g, remaining, result, *req.SweepMaxRunners)
 	}
 	return result, nil
 }

@@ -14,7 +14,7 @@ function setup(response) {
   const ids=new Map();
   const calls=[];
   const document={getElementById(id){if(!ids.has(id))ids.set(id,new Element(id));return ids.get(id);},createElement(tag){return new Element(tag);}};
-  const context={document,AbortSignal,fetch:async(url,opts)=>{calls.push({url,opts});return response;}};
+  const context={document,AbortSignal,fetch:async(url,opts)=>{calls.push({url,opts});return typeof response==="function"?response():response;}};
   vm.runInNewContext(fs.readFileSync(__dirname+"/app.js","utf8"),context);
   return {get:document.getElementById,calls};
 }
@@ -76,4 +76,58 @@ test("invalid candidate count is rejected before fetch",async()=>{
   await ui.get("analyze").handlers.click();
   assert.equal(ui.calls.length,0);
   assert.match(ui.get("status").textContent,/candidate runner count/);
+});
+
+function sweepResponse(){
+  return {runnerLimit:2,criticalPathMs:10,makespanMs:10,lowerBoundMs:10,totalWorkMs:15,criticalPath:["a"],slots:[],
+    capacitySweep:{points:[
+      {runnerLimit:1,makespanMs:15,lowerBoundMs:15,finishDeltaMs:5,utilization:1},
+      {runnerLimit:2,makespanMs:10,lowerBoundMs:10,finishDeltaMs:0,utilization:.75},
+      {runnerLimit:3,makespanMs:10,lowerBoundMs:10,finishDeltaMs:0,utilization:.5}
+    ],fastestRunnerLimit:2,firstCriticalPathRunnerLimit:2}}
+}
+test("opt-in sweep renders all tested counts and chooses smallest fastest count",async()=>{
+  const ui=setup({ok:true,json:async()=>sweepResponse()});
+  ui.get("sweepMax").value="3";
+  await ui.get("analyze").handlers.click();
+  assert.equal(JSON.parse(ui.calls[0].opts.body).sweepMaxRunners,3);
+  assert.equal(ui.get("sweep").hidden,false);
+  assert.equal(ui.get("sweepRows").children.length,3);
+  assert.match(ui.get("sweepSummary").textContent,/2 runners.*fewest runners on ties.*bound: 2/);
+  assert.equal(ui.get("sweepRows").children[0].children[4].textContent,"100.0%");
+  ui.get("demo").handlers.click();
+  assert.equal(ui.get("sweepMax").value,"");
+});
+test("invalid sweep means no request; inconsistent response means no displayed report",async()=>{
+  const invalid=setup(null);
+  invalid.get("sweepMax").value="21";
+  await invalid.get("analyze").handlers.click();
+  assert.equal(invalid.calls.length,0);
+  assert.match(invalid.get("status").textContent,/sweep maximum/);
+  for(const corrupt of [
+    x=>x.capacitySweep.points.pop(),x=>x.capacitySweep.fastestRunnerLimit=3,
+    x=>x.capacitySweep.firstCriticalPathRunnerLimit=null,
+    x=>x.capacitySweep.points[1].finishDeltaMs=1,
+    x=>x.capacitySweep.points[0].utilization=.9
+  ]){
+    const ui=setup({ok:true,json:async()=>{const x=sweepResponse();corrupt(x);return x}});
+    ui.get("sweepMax").value="3";
+    await ui.get("analyze").handlers.click();
+    assert.equal(ui.get("results").hidden,true);
+    assert.match(ui.get("status").textContent,/capacity sweep/);
+  }
+});
+
+test("changed sweep input suppresses a pending result and requires reanalysis",async()=>{
+  let resolve;
+  const ui=setup(()=>new Promise(r=>{resolve=r}));
+  ui.get("sweepMax").value="3";
+  const pending=ui.get("analyze").handlers.click();
+  ui.get("sweepMax").value="4";
+  ui.get("sweepMax").handlers.input();
+  resolve({ok:true,json:async()=>sweepResponse()});
+  await pending;
+  assert.equal(ui.get("results").hidden,true);
+  assert.equal(ui.get("status").textContent,"Inputs changed. Analyze again.");
+  assert.equal(ui.get("analyze").disabled,false);
 });
