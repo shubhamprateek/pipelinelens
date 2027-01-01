@@ -22,6 +22,22 @@ Open http://localhost:8080. Set `PORT` to use another port. No database, credent
 
 Optional `comparisonRunnerLimit` (1–100, or omitted/null) evaluates a second capacity on the same validated graph, returning a `comparison` object with its runner count, lower bound, finish and slots. `finishDeltaMs` is candidate minus baseline: negative is faster, positive slower. The utilization values are fractions of configured runner capacity used, including completely idle runners; they are not billed minutes. When omitted, the original response is unchanged. Both scenarios share the same job durations and dependency graph, and neither is guaranteed optimal. A larger runner count is not guaranteed to improve a heuristic schedule.
 
+Optional `sweepMaxRunners` (1–20, or omitted/null) evaluates every runner count
+from one through the supplied maximum on the same prepared graph. It returns
+a bounded `capacitySweep.points` array with finish time, theoretical lower
+bound, signed finish difference from the baseline and configured utilization,
+without duplicating the full job schedules. The baseline and candidate may
+lie outside this range. `fastestRunnerLimit` selects the lowest runner count
+among evaluated counts tied for the fastest simulated finish.
+`firstCriticalPathRunnerLimit` is the first tested count reaching the
+unlimited-runner duration, or null if none does. All counts are evaluated,
+rather than assuming monotonic results or stopping at a plateau. No more than
+20 additional simulations are performed per request; the graph and critical
+path are computed once and existing baseline/candidate results are reused
+when they fall in the sweep. These are neither measured results nor a cost
+or optimal-capacity recommendation. Omitting the sweep preserves the existing
+response contract.
+
 Durations are integer milliseconds (1–86,400,000); 1–500 jobs; 1–100 runners; 512 KiB request limit; at most eight active analyses (excess requests receive 503 and Retry-After). Job names are unique ASCII identifiers. Unknown dependencies, duplicate edges, cycles and invalid values are rejected. `GET /healthz` is a lightweight health probe.
 
 ## Scheduling

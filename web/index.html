@@ -18,6 +18,7 @@
 <div class="controls">
 <label for="runners">Baseline runners <input id="runners" type="number" min="1" max="100" value="2"></label>
 <label for="comparisonRunners">Candidate runners <span>(optional)</span> <input id="comparisonRunners" type="number" min="1" max="100" placeholder="4"></label>
+<label for="sweepMax">Sweep 1 to <span>(optional, max 20)</span> <input id="sweepMax" type="number" min="1" max="20" step="1" placeholder="8"></label>
 <button id="analyze">Analyze pipeline</button>
 <button id="demo" class="secondary">Load example</button>
 </div>
@@ -37,6 +38,12 @@
 <div id="candidateTimeline" class="timeline"></div>
 <div class="table-scroll"><table><thead><tr><th>Job</th><th>Runner</th><th>Start</th><th>Finish</th></tr></thead><tbody id="candidateSlots"></tbody></table></div>
 </details>
+</section>
+<section id="sweep" aria-labelledby="sweep-title" hidden>
+<h3 id="sweep-title">Capacity sweep</h3>
+<p id="sweepSummary" class="path"></p>
+<div class="table-scroll" tabindex="0" aria-label="Scrollable capacity sweep table"><table><thead><tr><th scope="col">Runners</th><th scope="col">Simulated finish</th><th scope="col">Lower bound</th><th scope="col">Versus baseline</th><th scope="col">Capacity used</th></tr></thead><tbody id="sweepRows"></tbody></table></div>
+<p class="note">Each tested count is evaluated independently. The fastest tested finish is a heuristic result, not an optimality or cost guarantee. The critical-path bound is the unlimited-runner duration. Capacity used includes idle runners.</p>
 </section>
 <h3>Baseline runner schedule</h3>
 <div id="timeline" class="timeline"></div>

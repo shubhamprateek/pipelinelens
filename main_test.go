@@ -96,3 +96,36 @@ func TestComparisonHTTPContract(t *testing.T) {
 		}
 	}
 }
+
+func TestSweepHTTPContract(t *testing.T) {
+	handler := newHandler()
+	for _, tc := range []struct {
+		suffix  string
+		status  int
+		present bool
+	}{
+		{"", 200, false}, {`,"sweepMaxRunners":null`, 200, false}, {`,"sweepMaxRunners":3`, 200, true},
+		{`,"sweepMaxRunners":0`, 400, false}, {`,"sweepMaxRunners":21`, 400, false}, {`,"sweepMaxRunners":2.5`, 400, false},
+	} {
+		body := `{"runnerLimit":2,"jobs":[{"id":"a","durationMs":10},{"id":"b","durationMs":5}]` + tc.suffix + "}"
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("POST", "/api/analyze", strings.NewReader(body)))
+		if w.Code != tc.status {
+			t.Fatalf("%s: %d %s", tc.suffix, w.Code, w.Body.String())
+		}
+		if w.Code != 200 {
+			continue
+		}
+		var result map[string]json.RawMessage
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		_, exists := result["capacitySweep"]
+		if exists != tc.present || string(result["makespanMs"]) != "10" {
+			t.Fatal(w.Body.String())
+		}
+		if exists && !strings.Contains(string(result["capacitySweep"]), `"fastestRunnerLimit":2`) {
+			t.Fatal(w.Body.String())
+		}
+	}
+}
