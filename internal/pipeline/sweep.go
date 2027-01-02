@@ -1,5 +1,7 @@
 package pipeline
 
+import "context"
+
 // MaxSweepRunners limits the additional work per request independently of
 // the maximum runner count for a single simulation.
 const MaxSweepRunners = 20
@@ -22,12 +24,15 @@ type CapacitySweep struct {
 	FirstCriticalPathRunnerLimit *int            `json:"firstCriticalPathRunnerLimit"`
 }
 
-func sweepCapacity(g graph, remaining map[string]int64, base Result, maxRunners int) *CapacitySweep {
+func sweepCapacity(ctx context.Context, g graph, remaining map[string]int64, base Result, maxRunners int) (*CapacitySweep, error) {
 	out := &CapacitySweep{Points: make([]CapacityPoint, 0, maxRunners)}
 	var bestFinish int64
 	// Evaluate every requested count, even after seeing a faster or equal
 	// finish. This heuristic does not promise monotonic makespans.
 	for count := 1; count <= maxRunners; count++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var finish int64
 		switch {
 		case count == base.RunnerLimit:
@@ -35,7 +40,11 @@ func sweepCapacity(g graph, remaining map[string]int64, base Result, maxRunners 
 		case base.Comparison != nil && count == base.Comparison.RunnerLimit:
 			finish = base.Comparison.MakespanMS
 		default:
-			_, finish = schedule(g, remaining, count)
+			var err error
+			_, finish, err = schedule(ctx, g, remaining, count)
+			if err != nil {
+				return nil, err
+			}
 		}
 		out.Points = append(out.Points, CapacityPoint{
 			RunnerLimit: count, LowerBoundMS: lowerBound(base.TotalWorkMS, base.CriticalPathMS, count),
@@ -51,5 +60,8 @@ func sweepCapacity(g graph, remaining map[string]int64, base Result, maxRunners 
 			out.FirstCriticalPathRunnerLimit = &first
 		}
 	}
-	return out
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }

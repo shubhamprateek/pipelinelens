@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -127,5 +128,22 @@ func TestSweepHTTPContract(t *testing.T) {
 		if exists && !strings.Contains(string(result["capacitySweep"]), `"fastestRunnerLimit":2`) {
 			t.Fatal(w.Body.String())
 		}
+	}
+}
+
+func TestCanceledAnalysisReleasesAdmissionSlot(t *testing.T) {
+	handler := limitAnalyses(1, http.HandlerFunc(analyzeHandler))
+	body := `{"runnerLimit":2,"jobs":[{"id":"a","durationMs":5}],"sweepMaxRunners":3}`
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest("POST", "/api/analyze", strings.NewReader(body)).WithContext(ctx))
+	if w.Code != http.StatusRequestTimeout || !strings.Contains(w.Body.String(), "analysis canceled") || strings.Contains(w.Body.String(), "makespanMs") {
+		t.Fatalf("canceled analysis returned %d %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest("POST", "/api/analyze", strings.NewReader(body)))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "capacitySweep") {
+		t.Fatalf("capacity not released: %d %s", w.Code, w.Body.String())
 	}
 }

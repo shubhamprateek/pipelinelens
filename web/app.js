@@ -1,6 +1,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-let revision=0;
+let revision=0, active=null;
+const analysisTimeout=10000;
 const sample = [
   {id:"checkout",durationMs:3000,dependsOn:[]},
   {id:"lint",durationMs:12000,dependsOn:["checkout"]},
@@ -127,20 +128,37 @@ function renderSchedule(result,slotsID,timelineID) {
     lane.append(node("span","Runner "+runner),track);$(timelineID).append(lane);
   }
 }
-function loadSample(){
+function setBusy(busy){
+  $("analyze").disabled=busy;
+  $("demo").disabled=busy;
+  $("cancel").disabled=!busy;
+}
+function cancelAnalysis(message){
   revision++;
+  const previous=active;
+  active=null;
+  if(previous){
+    clearTimeout(previous.timer);
+    previous.controller.abort();
+  }
+  setBusy(false);
+  $("results").hidden=true;
+  $("status").textContent=message;
+}
+function loadSample(){
+  cancelAnalysis("");
   $("jobs").value=JSON.stringify(sample,null,2);
   $("runners").value="2";
   $("comparisonRunners").value="";
   $("sweepMax").value="";
-  $("results").hidden=true;
-  $("status").textContent="";
 }
 async function analyze(){
   if($("analyze").disabled)return;
   const started=++revision;
-  $("analyze").disabled=true;
-  $("demo").disabled=true;
+  const controller=new AbortController();
+  const run={controller,timer:undefined};
+  active=run;
+  setBusy(true);
   $("results").hidden=true;
   $("status").textContent="Analyzing…";
   try{
@@ -160,19 +178,28 @@ async function analyze(){
       if(!Number.isInteger(count)||count<1||count>20)throw new Error("Enter a sweep maximum from 1 to 20.");
       request.sweepMaxRunners=count;
     }
-    const response=await fetch("api/analyze",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(request),signal:AbortSignal.timeout(10000)});
+    run.timer=setTimeout(()=>controller.abort(new Error("Analysis timed out. Try again.")),analysisTimeout);
+    const response=await fetch("api/analyze",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(request),signal:controller.signal});
     const body=await response.json();
     if(started!==revision)return;
+    if(controller.signal.aborted)throw controller.signal.reason;
     if(!response.ok)throw new Error(body.error||"Analysis failed");
     validateSweep(body,request);
     render(body);
     $("status").textContent="Simulation complete. Compare runner counts to explore trade-offs.";
-  }catch(e){if(started===revision)$("status").textContent=e.message||"Analysis failed.";}
-  finally{$("analyze").disabled=false;$("demo").disabled=false;}
+  }catch(e){
+    if(started===revision)$("status").textContent=controller.signal.aborted
+      ?controller.signal.reason?.message||"Analysis canceled."
+      :e.message||"Analysis failed.";
+  }finally{
+    clearTimeout(run.timer);
+    if(active===run){active=null;setBusy(false);}
+  }
 }
 for(const id of ["jobs","runners","comparisonRunners","sweepMax"]){
-  $(id).addEventListener("input",()=>{revision++;$("results").hidden=true;$("status").textContent="Inputs changed. Analyze again.";});
+  $(id).addEventListener("input",()=>cancelAnalysis("Inputs changed. Analyze again."));
 }
 $("demo").addEventListener("click",loadSample);
+$("cancel").addEventListener("click",()=>{if(active)cancelAnalysis("Analysis canceled. Analyze again when ready.");});
 $("analyze").addEventListener("click",analyze);
 loadSample();
