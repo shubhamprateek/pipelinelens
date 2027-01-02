@@ -40,6 +40,12 @@ response contract.
 
 Durations are integer milliseconds (1–86,400,000); 1–500 jobs; 1–100 runners; 512 KiB request limit; at most eight active analyses (excess requests receive 503 and Retry-After). Job names are unique ASCII identifiers. Unknown dependencies, duplicate edges, cycles and invalid values are rejected. `GET /healthz` is a lightweight health probe.
 
+Cancel an analysis with **Cancel analysis**, or edit any input to cancel the
+stale request and immediately allow another. The browser also aborts after ten
+seconds. The server checks request cancellation during graph preparation,
+scheduling and capacity sweeps: it stops work at bounded checkpoints, releases
+the admission slot, and never returns a partial simulation.
+
 ## Scheduling
 
 The graph is topologically sorted; a reverse pass computes the longest remaining dependency path. With unlimited runners its maximum is the critical-path duration. A finite-runner list scheduler prioritizes ready jobs with the longest remaining path, then lexicographic ID; simultaneous completions are processed together. The lower bound is max(critical path, ceil(total work / runner count)). The generated schedule is feasible under these assumptions, not guaranteed optimal. Identical runners, no transfer/startup cost, and known deterministic job durations are simplifications, not live GitHub Actions metrics.

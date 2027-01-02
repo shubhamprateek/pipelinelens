@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const fs = require("node:fs");
 
-function setup(response) {
+function setup(response, timers={setTimeout,clearTimeout}) {
   class Element {
     constructor(tag){this.tag=tag;this.children=[];this.style={};this.value="";this.textContent="";this.hidden=false;this.disabled=false;this.handlers={};}
     append(...nodes){this.children.push(...nodes);}
@@ -14,7 +14,7 @@ function setup(response) {
   const ids=new Map();
   const calls=[];
   const document={getElementById(id){if(!ids.has(id))ids.set(id,new Element(id));return ids.get(id);},createElement(tag){return new Element(tag);}};
-  const context={document,AbortSignal,fetch:async(url,opts)=>{calls.push({url,opts});return typeof response==="function"?response():response;}};
+  const context={document,AbortController,...timers,fetch:async(url,opts)=>{calls.push({url,opts});return typeof response==="function"?response(opts):response;}};
   vm.runInNewContext(fs.readFileSync(__dirname+"/app.js","utf8"),context);
   return {get:document.getElementById,calls};
 }
@@ -130,4 +130,69 @@ test("changed sweep input suppresses a pending result and requires reanalysis",a
   assert.equal(ui.get("results").hidden,true);
   assert.equal(ui.get("status").textContent,"Inputs changed. Analyze again.");
   assert.equal(ui.get("analyze").disabled,false);
+});
+
+test("cancel and replacement abort old signals and stale finally cannot unlock new controls",async()=>{
+  const resolvers=[];
+  const ui=setup(()=>new Promise(resolve=>resolvers.push(resolve)));
+  const first=ui.get("analyze").handlers.click();
+  assert.equal(ui.get("cancel").disabled,false);
+  ui.get("cancel").handlers.click();
+  assert.equal(ui.calls[0].opts.signal.aborted,true);
+  assert.equal(ui.get("analyze").disabled,false);
+  assert.equal(ui.get("cancel").disabled,true);
+  assert.match(ui.get("status").textContent,/canceled/);
+  ui.get("sweepMax").value="3";
+  const second=ui.get("analyze").handlers.click();
+  resolvers[0]({ok:true,json:async()=>sweepResponse()});
+  await first;
+  assert.equal(ui.get("results").hidden,true);
+  assert.equal(ui.get("analyze").disabled,true);
+  assert.equal(ui.get("cancel").disabled,false);
+  assert.equal(ui.calls[1].opts.signal.aborted,false);
+  resolvers[1]({ok:true,json:async()=>sweepResponse()});
+  await second;
+  assert.equal(ui.get("results").hidden,false);
+  assert.equal(ui.get("analyze").disabled,false);
+  assert.equal(ui.get("cancel").disabled,true);
+});
+
+test("editing an input aborts the active request and allows a new analysis",async()=>{
+  let resolve;
+  const ui=setup(()=>new Promise(r=>{resolve=r}));
+  const pending=ui.get("analyze").handlers.click();
+  ui.get("runners").value="4";
+  ui.get("runners").handlers.input();
+  assert.equal(ui.calls[0].opts.signal.aborted,true);
+  assert.equal(ui.get("analyze").disabled,false);
+  assert.equal(ui.get("cancel").disabled,true);
+  resolve({ok:false,json:async()=>({error:"stale error"})});
+  await pending;
+  assert.equal(ui.get("status").textContent,"Inputs changed. Analyze again.");
+});
+
+test("a stalled response body aborts at the ten-second deadline and permits another analysis",async()=>{
+  let fire,cleared=false,calls=0;
+  const timers={setTimeout(fn,ms){assert.equal(ms,10000);fire=fn;return 1},clearTimeout(id){if(id===1)cleared=true}};
+  let bodyEntered;
+  const entered=new Promise(resolve=>{bodyEntered=resolve});
+  const ui=setup(opts=>{
+    calls++;
+    if(calls===2)return {ok:true,json:async()=>sweepResponse()};
+    return {ok:true,json:()=>new Promise((_,reject)=>{
+      opts.signal.addEventListener("abort",()=>reject(opts.signal.reason),{once:true});
+      bodyEntered();
+    })};
+  },timers);
+  ui.get("sweepMax").value="3";
+  const pending=ui.get("analyze").handlers.click();
+  await entered;fire();await pending;
+  assert.equal(ui.calls[0].opts.signal.aborted,true);
+  assert.match(ui.get("status").textContent,/timed out/);
+  assert.equal(ui.get("results").hidden,true);
+  assert.equal(ui.get("analyze").disabled,false);
+  assert.equal(cleared,true);
+  await ui.get("analyze").handlers.click();
+  assert.equal(ui.get("results").hidden,false);
+  assert.equal(ui.get("cancel").disabled,true);
 });

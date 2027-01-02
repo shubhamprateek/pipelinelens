@@ -108,8 +108,12 @@ func analyzeHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "expected one JSON object"})
 		return
 	}
-	result, err := pipeline.Analyze(req)
+	result, err := pipeline.AnalyzeContext(r.Context(), req)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			writeJSON(w, http.StatusRequestTimeout, map[string]string{"error": "analysis canceled"})
+			return
+		}
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}

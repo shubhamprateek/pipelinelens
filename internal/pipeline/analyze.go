@@ -3,6 +3,7 @@ package pipeline
 
 import (
 	"container/heap"
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -68,13 +69,22 @@ type graph struct {
 // path, then uses a deterministic longest-remaining-path scheduling heuristic.
 // The finite-runner schedule is feasible, not necessarily globally optimal.
 func Analyze(req Request) (Result, error) {
+	return AnalyzeContext(context.Background(), req)
+}
+
+// AnalyzeContext stops at bounded graph and scheduling checkpoints when the
+// caller abandons the request. A canceled run never returns a partial report.
+func AnalyzeContext(ctx context.Context, req Request) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
 	if req.ComparisonRunnerLimit != nil && (*req.ComparisonRunnerLimit < 1 || *req.ComparisonRunnerLimit > MaxRunners) {
 		return Result{}, fmt.Errorf("comparisonRunnerLimit must be 1–%d", MaxRunners)
 	}
 	if req.SweepMaxRunners != nil && (*req.SweepMaxRunners < 1 || *req.SweepMaxRunners > MaxSweepRunners) {
 		return Result{}, fmt.Errorf("sweepMaxRunners must be 1–%d", MaxSweepRunners)
 	}
-	g, err := buildGraph(req)
+	g, err := buildGraph(ctx, req)
 	if err != nil {
 		return Result{}, err
 	}
@@ -82,6 +92,9 @@ func Analyze(req Request) (Result, error) {
 	pathNext := make(map[string]string, len(g.jobs))
 	var work int64
 	for i := len(g.order) - 1; i >= 0; i-- {
+		if err := ctx.Err(); err != nil {
+			return Result{}, err
+		}
 		id := g.order[i]
 		var longest int64
 		for _, child := range g.children[id] {
@@ -103,7 +116,10 @@ func Analyze(req Request) (Result, error) {
 	for id := start; id != ""; id = pathNext[id] {
 		path = append(path, id)
 	}
-	slots, makespan := schedule(g, remaining, req.RunnerLimit)
+	slots, makespan, err := schedule(ctx, g, remaining, req.RunnerLimit)
+	if err != nil {
+		return Result{}, err
+	}
 	result := Result{
 		CriticalPath: path, CriticalPathMS: critical, TotalWorkMS: work,
 		LowerBoundMS: lowerBound(work, critical, req.RunnerLimit), MakespanMS: makespan,
@@ -111,7 +127,10 @@ func Analyze(req Request) (Result, error) {
 	}
 	if req.ComparisonRunnerLimit != nil {
 		count := *req.ComparisonRunnerLimit
-		candidateSlots, candidateFinish := schedule(g, remaining, count)
+		candidateSlots, candidateFinish, err := schedule(ctx, g, remaining, count)
+		if err != nil {
+			return Result{}, err
+		}
 		result.Comparison = &CapacityComparison{
 			RunnerLimit: count, LowerBoundMS: lowerBound(work, critical, count),
 			MakespanMS: candidateFinish, FinishDeltaMS: candidateFinish - makespan,
@@ -121,7 +140,13 @@ func Analyze(req Request) (Result, error) {
 		}
 	}
 	if req.SweepMaxRunners != nil {
-		result.CapacitySweep = sweepCapacity(g, remaining, result, *req.SweepMaxRunners)
+		result.CapacitySweep, err = sweepCapacity(ctx, g, remaining, result, *req.SweepMaxRunners)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
 	}
 	return result, nil
 }
@@ -136,7 +161,7 @@ func utilization(work, makespan int64, runners int) float64 {
 	return float64(work) / float64(makespan*int64(runners))
 }
 
-func buildGraph(req Request) (graph, error) {
+func buildGraph(ctx context.Context, req Request) (graph, error) {
 	g := graph{jobs: map[string]Job{}, children: map[string][]string{}, degree: map[string]int{}}
 	if len(req.Jobs) < 1 || len(req.Jobs) > MaxJobs {
 		return g, fmt.Errorf("jobs must contain 1–%d entries", MaxJobs)
@@ -145,6 +170,9 @@ func buildGraph(req Request) (graph, error) {
 		return g, fmt.Errorf("runnerLimit must be 1–%d", MaxRunners)
 	}
 	for _, job := range req.Jobs {
+		if err := ctx.Err(); err != nil {
+			return graph{}, err
+		}
 		if !validID.MatchString(job.ID) {
 			return g, errors.New("job IDs must be 1–64 ASCII letters, digits, dots, underscores or hyphens and start with a letter or digit")
 		}
@@ -158,6 +186,9 @@ func buildGraph(req Request) (graph, error) {
 		g.degree[job.ID] = 0
 	}
 	for _, job := range req.Jobs {
+		if err := ctx.Err(); err != nil {
+			return graph{}, err
+		}
 		seen := map[string]bool{}
 		if len(job.DependsOn) >= len(req.Jobs) {
 			return g, fmt.Errorf("job %q has too many dependencies", job.ID)
@@ -178,6 +209,9 @@ func buildGraph(req Request) (graph, error) {
 		}
 	}
 	for id := range g.children {
+		if err := ctx.Err(); err != nil {
+			return graph{}, err
+		}
 		sort.Strings(g.children[id])
 	}
 	// Topological sort in stable ID order. Preserve the original degrees.
@@ -189,6 +223,9 @@ func buildGraph(req Request) (graph, error) {
 		}
 	}
 	for ready.Len() > 0 {
+		if err := ctx.Err(); err != nil {
+			return graph{}, err
+		}
 		id := heap.Pop(ready).(priorityJob).id
 		g.order = append(g.order, id)
 		for _, c := range g.children[id] {
@@ -256,7 +293,7 @@ func (q *eventQueue) Pop() any {
 	return x
 }
 
-func schedule(g graph, remaining map[string]int64, runners int) ([]Slot, int64) {
+func schedule(ctx context.Context, g graph, remaining map[string]int64, runners int) ([]Slot, int64, error) {
 	degree := copyDegrees(g.degree)
 	ready := &readyQueue{}
 	active := &eventQueue{}
@@ -272,6 +309,9 @@ func schedule(g graph, remaining map[string]int64, runners int) ([]Slot, int64) 
 	slots := make([]Slot, 0, len(g.jobs))
 	var now int64
 	for ready.Len() > 0 || active.Len() > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
 		for runner, free := range available {
 			if !free || ready.Len() == 0 {
 				continue
@@ -288,6 +328,9 @@ func schedule(g graph, remaining map[string]int64, runners int) ([]Slot, int64) 
 		now = (*active)[0].EndMS
 		// Release every simultaneous completion before making new choices.
 		for active.Len() > 0 && (*active)[0].EndMS == now {
+			if err := ctx.Err(); err != nil {
+				return nil, 0, err
+			}
 			finished := heap.Pop(active).(Slot)
 			available[finished.Runner-1] = true
 			for _, child := range g.children[finished.ID] {
@@ -298,5 +341,8 @@ func schedule(g graph, remaining map[string]int64, runners int) ([]Slot, int64) 
 			}
 		}
 	}
-	return slots, now
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	return slots, now, nil
 }
